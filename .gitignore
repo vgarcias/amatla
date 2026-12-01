@@ -1,0 +1,37 @@
+# Compilación y herramientas locales (pesadas, se regeneran)
+app/target/
+app/.tools/
+
+# Paquetes y capturas generadas
+app/dist/
+app/shots/
+
+# Estado de ejecución del constructor (Craft Anything)
+agent-session.jsonl
+build-activity.log
+feed.json
+usage.json
+inbox/
+pinned/
+checks/
+
+# Notas privadas del proyecto (no publicar)
+craft.json
+investigation.cany/
+
+# Datos locales de la app portable (pueden contener llaves/tokens)
+AmatlaData/
+**/AmatlaData/
+
+# Sistema / editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.log
+
+# Candados temporales
+*.lock
+!Cargo.lock

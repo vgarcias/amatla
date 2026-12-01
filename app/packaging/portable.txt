@@ -1,0 +1,11 @@
+Amatla - portable version / version portable
+
+EN: Because this file is here, Amatla keeps all its data (posts, images, profile,
+settings and keys) in the "AmatlaData" folder next to the program. Copy the whole
+folder to a USB drive or another computer and your data goes with it.
+Remove this file if you prefer to store data in your user folder instead.
+
+ES: Como este archivo esta aqui, Amatla guarda todos sus datos (mensajes, imagenes,
+perfil, ajustes y claves) en la carpeta "AmatlaData" junto al programa. Copia la
+carpeta completa a una memoria USB u otra computadora y tus datos van con ella.
+Quita este archivo si prefieres guardar los datos en tu carpeta de usuario.

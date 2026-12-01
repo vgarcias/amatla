@@ -1,0 +1,23 @@
+[package]
+name = "amatla"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+egui_extras = { version = "0.31", features = ["datepicker"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+ureq = { version = "2.12", features = ["json"] }
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+arboard = "3.4"
+rfd = "0.15"
+
+# Linux needs the X11 and Wayland window back-ends.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "accesskit", "wayland", "x11"] }
+
+[profile.release]
+opt-level = 2

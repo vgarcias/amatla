@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Amatla
+GenericName=LinkedIn Studio
+Comment=Plan LinkedIn posts, create images with Gemini and keep a publishing log
+Exec=amatla
+Icon=amatla
+Terminal=false
+Categories=Office;Utility;

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://amatla.app/schema/amatla-data.schema.json",
+  "title": "Amatla data file",
+  "description": "Posts, LinkedIn profile drafts and settings saved by Amatla (LinkedIn Studio). Image paths are relative to the folder that holds this file. Secret keys are never stored here.",
+  "type": "object",
+  "required": ["format", "schema_version", "posts", "profile"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "format": { "const": "amatla" },
+    "schema_version": { "type": "integer", "minimum": 1 },
+    "next_id": { "type": "integer", "minimum": 0, "description": "Last id handed out." },
+    "posts": {
+      "type": "array",
+      "description": "Posts in the order the person chose.",
+      "items": { "$ref": "#/$defs/post" }
+    },
+    "profile": {
+      "type": "array",
+      "description": "LinkedIn profile sections.",
+      "items": { "$ref": "#/$defs/profileItem" }
+    },
+    "settings": { "$ref": "#/$defs/settings" }
+  },
+  "$defs": {
+    "dateTime": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$",
+      "description": "Local date and time, YYYY-MM-DD HH:MM."
+    },
+    "post": {
+      "type": "object",
+      "required": ["id", "title", "text"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string", "description": "Name for the person only; not published." },
+        "text": { "type": "string", "maxLength": 3000, "description": "The text to publish on LinkedIn." },
+        "notes": { "type": "string", "description": "Audience, goal, first comment and other notes." },
+        "source": { "type": "string", "description": "Where it came from: Claude, Gemini, ChatGPT, Own, Markdown..." },
+        "planned": { "type": ["string", "null"], "format": "date", "description": "Date the person wants to publish it (YYYY-MM-DD)." },
+        "image_path": { "type": ["string", "null"], "description": "Image file, relative to the data folder (images/...)." },
+        "image_hint": { "type": "string", "description": "Extra directions for the generated image." },
+        "ready": { "type": "boolean", "description": "Selected to publish now." },
+        "published": { "type": "boolean" },
+        "published_at": { "oneOf": [{ "$ref": "#/$defs/dateTime" }, { "type": "null" }] },
+        "published_via": { "enum": ["", "API", "Manual"] },
+        "linkedin_url": { "type": ["string", "null"], "format": "uri" },
+        "created_at": { "type": "string" }
+      }
+    },
+    "profileItem": {
+      "type": "object",
+      "required": ["id", "label", "draft", "on_linkedin"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "key": { "enum": ["", "headline", "about", "experience", "skills"], "description": "Built-in section, or empty for a custom one." },
+        "label": { "type": "string" },
+        "limit": { "type": "integer", "minimum": 0, "description": "LinkedIn character limit; 0 means none." },
+        "draft": { "type": "string", "description": "New version prepared with AI." },
+        "on_linkedin": { "type": "string", "description": "What is on LinkedIn today." },
+        "custom": { "type": "boolean" },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["date", "text"],
+            "properties": { "date": { "$ref": "#/$defs/dateTime" }, "text": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "language": { "enum": ["en", "es"] },
+        "gemini_model": { "type": "string" },
+        "aspect": { "enum": ["1:1", "4:5", "16:9"] },
+        "image_style": { "type": "string" },
+        "auto_image": { "type": "boolean" },
+        "linkedin_version": { "type": "string", "pattern": "^\\d{6}$" },
+        "person_urn": { "type": "string" },
+        "person_name": { "type": "string" }
+      }
+    }
+  }
+}
