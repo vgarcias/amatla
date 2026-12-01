@@ -128,6 +128,10 @@ Versión **0.1.0**, en desarrollo activo.
 - 🟡 macOS: se compila con GitHub Actions; falta la primera compilación y probarla.
 - 🟡 Las conexiones con Gemini y LinkedIn están implementadas; falta validarlas con claves reales.
 
+## Licencia
+
+[MIT](LICENSE): puedes usar, modificar y distribuir el código libremente, siempre que conserves el aviso de copyright.
+
 ---
 
 <p align="center"><sub>Hecho para quienes escriben con IA, pero publican con criterio propio.</sub></p>
