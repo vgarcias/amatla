@@ -212,7 +212,7 @@ fn chip(ui: &mut egui::Ui, text: impl Into<String>, fg: Color32, bg: Color32) {
 fn card<R>(ui: &mut egui::Ui, selected: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     egui::Frame::default()
         .fill(if selected { Color32::from_rgb(245, 250, 255) } else { Color32::WHITE })
-        .stroke(Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { ACCENT } else { BORDER }))
+        .stroke(Stroke::new(if selected { 2.0_f32 } else { 1.0 }, if selected { ACCENT } else { BORDER }))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(14))
         .show(ui, add)
@@ -231,7 +231,7 @@ fn secondary(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(
         egui::Button::new(RichText::new(text).color(ACCENT))
             .fill(Color32::WHITE)
-            .stroke(Stroke::new(1.0, ACCENT))
+            .stroke(Stroke::new(1.0_f32, ACCENT))
             .corner_radius(CornerRadius::same(16))
             .min_size(egui::vec2(0.0, 30.0)),
     )
@@ -532,7 +532,7 @@ impl App {
 
     fn header(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("top")
-            .frame(egui::Frame::default().fill(Color32::WHITE).inner_margin(Margin::symmetric(20, 12)).stroke(Stroke::new(1.0, BORDER)))
+            .frame(egui::Frame::default().fill(Color32::WHITE).inner_margin(Margin::symmetric(20, 12)).stroke(Stroke::new(1.0_f32, BORDER)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), Sense::hover());
@@ -586,7 +586,7 @@ impl App {
         egui::SidePanel::left("nav")
             .exact_width(220.0)
             .resizable(false)
-            .frame(egui::Frame::default().fill(Color32::WHITE).inner_margin(Margin::symmetric(12, 16)).stroke(Stroke::new(1.0, BORDER)))
+            .frame(egui::Frame::default().fill(Color32::WHITE).inner_margin(Margin::symmetric(12, 16)).stroke(Stroke::new(1.0_f32, BORDER)))
             .show(ctx, |ui| {
                 let items = [
                     (Tab::Posts, t("📝  Posts", "📝  Publicaciones"), pending.to_string()),
@@ -669,7 +669,7 @@ impl App {
         let ready: Vec<u64> = self.store.posts.iter().filter(|p| !p.published && p.ready).map(|p| p.id).collect();
         egui::Frame::default()
             .fill(if ready.is_empty() { Color32::WHITE } else { BLUE_BG })
-            .stroke(Stroke::new(1.0, if ready.is_empty() { BORDER } else { ACCENT }))
+            .stroke(Stroke::new(1.0_f32, if ready.is_empty() { BORDER } else { ACCENT }))
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
@@ -1940,18 +1940,18 @@ fn setup_style(ctx: &egui::Context) {
     v.panel_fill = BG;
     v.window_fill = Color32::WHITE;
     v.extreme_bg_color = Color32::from_rgb(250, 250, 248);
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(200, 198, 194));
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(200, 198, 194));
     v.faint_bg_color = Color32::from_rgb(248, 248, 246);
     v.selection.bg_fill = Color32::from_rgb(190, 215, 245);
-    v.selection.stroke = Stroke::new(1.0, ACCENT);
+    v.selection.stroke = Stroke::new(1.0_f32, ACCENT);
     v.hyperlink_color = ACCENT;
     v.window_corner_radius = CornerRadius::same(12);
     v.widgets.inactive.corner_radius = CornerRadius::same(6);
     v.widgets.hovered.corner_radius = CornerRadius::same(6);
     v.widgets.active.corner_radius = CornerRadius::same(6);
     v.widgets.inactive.weak_bg_fill = Color32::from_rgb(236, 236, 233);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         use egui::{FontFamily::Proportional, FontId, TextStyle};
