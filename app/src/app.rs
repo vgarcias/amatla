@@ -144,7 +144,10 @@ pub struct App {
     search: String,
     reg_view: RegView,
     toast: Option<(String, f64)>,
-    confirm_delete: Option<u64>,
+    /// Posts waiting for the person to confirm their deletion.
+    confirm_delete: Vec<u64>,
+    /// Also remove the image files of deleted posts.
+    delete_images: bool,
     /// A chosen folder that already holds Amatla data: (folder, is the default folder).
     folder_prompt: Option<(PathBuf, bool)>,
     /// Start with Settings scrolled to the bottom (screenshots of the data folder card).
@@ -308,7 +311,8 @@ impl App {
             search: String::new(),
             reg_view: RegView::Publicados,
             toast: None,
-            confirm_delete: None,
+            confirm_delete: Vec::new(),
+            delete_images: true,
             folder_prompt: None,
             settings_to_end: start_tab.as_deref() == Some("datos"),
             show_key: false,
@@ -683,6 +687,9 @@ impl App {
                             if primary(ui, t("🚀 Publish the selected ones", "🚀 Publicar los seleccionados")).clicked() {
                                 self.show_publish = true;
                             }
+                            if ui.button(RichText::new(t("🗑 Delete selected", "🗑 Borrar seleccionados")).color(RED)).clicked() {
+                                self.confirm_delete = ready.clone();
+                            }
                             if ui.button(t("Clear selection", "Quitar selección")).clicked() {
                                 for p in self.store.posts.iter_mut() {
                                     p.ready = false;
@@ -751,7 +758,10 @@ impl App {
                                         placeholder(ui, size, p.id, Some(if generating { t("creating…", "creando…") } else { t("no image", "sin imagen") }));
                                     }
                                 }
+                                // Leave room on the right for the move and delete buttons.
+                                let text_w = (ui.available_width() - 48.0).max(80.0);
                                 ui.vertical(|ui| {
+                                    ui.set_max_width(text_w);
                                     ui.horizontal(|ui| {
                                         ui.label(RichText::new(format!("{}.", n + 1)).color(MUTED));
                                         ui.add(egui::Label::new(RichText::new(&p.title).strong().color(TEXT).size(15.0)).truncate());
@@ -787,6 +797,9 @@ impl App {
                                             action = Some((*id, 1));
                                         }
                                     });
+                                    if ui.small_button(RichText::new("🗑").color(RED)).on_hover_text(t("Delete this post", "Borrar este mensaje")).clicked() {
+                                        action = Some((*id, 0));
+                                    }
                                 });
                             });
                         });
@@ -799,8 +812,12 @@ impl App {
             }
         });
         if let Some((id, dir)) = action {
-            move_post(&mut self.store.posts, id, dir);
-            self.dirty = true;
+            if dir == 0 {
+                self.confirm_delete = vec![id];
+            } else {
+                move_post(&mut self.store.posts, id, dir);
+                self.dirty = true;
+            }
         }
     }
 
@@ -985,7 +1002,7 @@ impl App {
             }
         }
         if want_delete {
-            self.confirm_delete = Some(id);
+            self.confirm_delete = vec![id];
         }
         if want_publish_now {
             for p in self.store.posts.iter_mut() {
@@ -1353,23 +1370,47 @@ impl App {
     }
 
     fn delete_window(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.confirm_delete else { return };
-        let title = self.idx(id).map(|i| self.store.posts[i].title.clone()).unwrap_or_default();
+        if self.confirm_delete.is_empty() {
+            return;
+        }
+        let ids = self.confirm_delete.clone();
+        let titles: Vec<String> = ids.iter().filter_map(|id| self.idx(*id)).map(|i| self.store.posts[i].title.clone()).collect();
+        if titles.is_empty() {
+            self.confirm_delete.clear();
+            return;
+        }
+        let any_published = ids.iter().filter_map(|id| self.idx(*id)).any(|i| self.store.posts[i].published);
         let mut close = false;
-        egui::Window::new(t("Delete post?", "¿Eliminar mensaje?"))
+        let mut confirmed = false;
+        let title = if titles.len() == 1 {
+            t("Delete post?", "¿Borrar mensaje?").to_string()
+        } else {
+            tf!("Delete {} posts?", "¿Borrar {} mensajes?", titles.len())
+        };
+        egui::Window::new(title)
+            .id(egui::Id::new("delete_window"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label(tf!("“{}” will be deleted completely (it won't stay in the Log).", "Se borrará «{}» por completo (no queda en el Registro).", title));
+                for t in titles.iter().take(8) {
+                    ui.label(RichText::new(format!("• {t}")).strong());
+                }
+                if titles.len() > 8 {
+                    ui.label(tf!("…and {} more", "…y {} más", titles.len() - 8));
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new(if any_published {
+                    t("They are removed completely, also from the Log. This can't be undone. (It does not delete anything already on LinkedIn.)",
+                      "Se quitan por completo, también del Registro. No se puede deshacer. (No borra nada que ya esté en LinkedIn.)")
+                } else {
+                    t("They are removed completely. This can't be undone.", "Se quitan por completo. No se puede deshacer.")
+                }).color(MUTED));
+                ui.checkbox(&mut self.delete_images, t("Also delete their image files", "Borrar también sus imágenes"));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(RichText::new(t("Delete", "Eliminar")).color(Color32::WHITE)).fill(RED)).clicked() {
-                        self.store.posts.retain(|p| p.id != id);
-                        if self.selected == Some(id) {
-                            self.selected = self.store.posts.iter().find(|p| !p.published).map(|p| p.id);
-                        }
-                        self.dirty = true;
+                    if ui.add(egui::Button::new(RichText::new(t("Delete", "Borrar")).color(Color32::WHITE)).fill(RED)).clicked() {
+                        confirmed = true;
                         close = true;
                     }
                     if ui.button(t("Cancel", "Cancelar")).clicked() {
@@ -1377,8 +1418,34 @@ impl App {
                     }
                 });
             });
+        if confirmed {
+            let images_dir = store::images_dir();
+            let mut removed = 0;
+            for id in &ids {
+                if let Some(i) = self.idx(*id) {
+                    let p = self.store.posts.remove(i);
+                    removed += 1;
+                    // Only files the app keeps in its own images folder, and only when no other post uses them.
+                    if let Some(img) = p.image_path.filter(|_| self.delete_images) {
+                        let path = std::path::PathBuf::from(&img);
+                        let shared = self.store.posts.iter().any(|q| q.image_path.as_deref() == Some(img.as_str()));
+                        if !shared && path.starts_with(&images_dir) {
+                            let _ = std::fs::remove_file(&path);
+                            self.textures.remove(&img);
+                        }
+                    }
+                    self.generating.remove(id);
+                    self.image_err.remove(id);
+                }
+            }
+            if self.selected.map(|s| ids.contains(&s)).unwrap_or(false) {
+                self.selected = self.store.posts.iter().find(|p| !p.published).map(|p| p.id);
+            }
+            self.dirty = true;
+            self.notify(ctx, tf!("{} post(s) deleted.", "{} mensaje(s) borrados.", removed));
+        }
         if close {
-            self.confirm_delete = None;
+            self.confirm_delete.clear();
         }
     }
 
@@ -1493,8 +1560,13 @@ impl App {
                                     if ui.small_button(RichText::new(t("Remove from log", "Borrar del registro")).color(RED)).clicked() {
                                         act = Some((id, "del"));
                                     }
-                                } else if ui.small_button(t("Open in Posts", "Abrir en Publicaciones")).clicked() {
-                                    act = Some((id, "open"));
+                                } else {
+                                    if ui.small_button(t("Open in Posts", "Abrir en Publicaciones")).clicked() {
+                                        act = Some((id, "open"));
+                                    }
+                                    if ui.small_button(RichText::new(t("🗑 Delete", "🗑 Borrar")).color(RED)).clicked() {
+                                        act = Some((id, "del"));
+                                    }
                                 }
                             });
                         });
@@ -1523,8 +1595,7 @@ impl App {
                     self.dirty = true;
                 }
                 "del" => {
-                    self.store.posts.remove(i);
-                    self.dirty = true;
+                    self.confirm_delete = vec![id];
                 }
                 "open" => {
                     self.selected = Some(id);
@@ -1969,6 +2040,16 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_results(ctx);
         self.handle_drops(ctx);
+        // Delete key: delete the open post (when not typing in a text box).
+        if self.tab == Tab::Posts
+            && self.confirm_delete.is_empty()
+            && !ctx.wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::Delete))
+        {
+            if let Some(id) = self.selected {
+                self.confirm_delete = vec![id];
+            }
+        }
         self.header(ctx);
         self.nav(ctx);
         egui::CentralPanel::default()
