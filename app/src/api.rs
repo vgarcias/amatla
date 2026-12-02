@@ -19,9 +19,25 @@ fn http_error(service: &str, e: ureq::Error) -> String {
                         .map(String::from)
                 })
                 .unwrap_or_else(|| body.chars().take(300).collect());
+            if code == 429 && is_free_tier_without_quota(&detail) {
+                return tf!(
+                    "{} answered 429: your API key is on Google's free tier, which does not include image \
+                     generation with this model (quota 0), so waiting will not help. Turn on billing for the \
+                     key's project in Google AI Studio (https://aistudio.google.com/apikey → Set up billing), \
+                     or drag your own image onto the window.",
+                    "{} respondió 429: tu clave de API está en el nivel gratuito de Google, que no incluye \
+                     generar imágenes con este modelo (cuota 0), así que esperar no lo resuelve. Activa la \
+                     facturación del proyecto de la clave en Google AI Studio (https://aistudio.google.com/apikey \
+                     → Set up billing), o arrastra una imagen propia a la ventana.",
+                    service
+                );
+            }
             let hint = match code {
                 401 => t(" (the key or token is not valid or has expired)", " (la clave o el token no es válido o ya venció)"),
                 403 => t(" (your access is not allowed to do this)", " (tu acceso no tiene permiso para esto)"),
+                429 if detail.contains("PerDay") || detail.contains("per day") => {
+                    t(" (daily quota used up; try again tomorrow)", " (se agotó la cuota del día; vuelve a intentar mañana)")
+                }
                 429 => t(" (too many requests; wait a moment and try again)", " (demasiadas solicitudes; espera un momento y vuelve a intentar)"),
                 _ => "",
             };
@@ -29,6 +45,12 @@ fn http_error(service: &str, e: ureq::Error) -> String {
         }
         ureq::Error::Transport(e) => tf!("Could not connect to {}: {}", "No se pudo conectar con {}: {}", service, e),
     }
+}
+
+/// Google answers 429 with "limit: 0" on free_tier metrics when the free tier simply does
+/// not include the model (e.g. image generation): no amount of waiting fixes it.
+fn is_free_tier_without_quota(detail: &str) -> bool {
+    detail.contains("free_tier") && detail.contains("limit: 0")
 }
 
 pub fn image_prompt(style: &str, hint: &str, title: &str, text: &str) -> String {
@@ -226,4 +248,24 @@ pub fn linkedin_publish(
     } else {
         format!("https://www.linkedin.com/feed/update/{id}/")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_free_tier_without_quota;
+
+    #[test]
+    fn detects_free_tier_with_zero_quota() {
+        let msg = "You exceeded your current quota.\n* Quota exceeded for metric: \
+                   generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, \
+                   model: gemini-2.5-flash-preview-image";
+        assert!(is_free_tier_without_quota(msg));
+    }
+
+    #[test]
+    fn ordinary_rate_limit_is_not_free_tier_zero() {
+        let msg = "Quota exceeded for metric: generate_content_free_tier_requests, limit: 10";
+        assert!(!is_free_tier_without_quota(msg));
+        assert!(!is_free_tier_without_quota("Resource has been exhausted"));
+    }
 }
