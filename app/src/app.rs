@@ -26,49 +26,52 @@ const RED_BG: Color32 = Color32::from_rgb(253, 226, 224);
 const BLUE_BG: Color32 = Color32::from_rgb(226, 239, 252);
 const POST_LIMIT: usize = 3000;
 
-pub fn icon() -> egui::IconData {
-    icon_sized(64)
+/// Third-party crates and their license texts, gathered by build.rs.
+mod third_party {
+    include!(concat!(env!("OUT_DIR"), "/third_party.rs"));
 }
 
-/// The app icon (blue rounded square with a white "A") at any size.
+/// The Amatla logo (branding/Amatla-logo.png with transparent corners).
+const LOGO_PNG: &[u8] = include_bytes!("../assets/amatla-logo-512.png");
+/// A smaller copy for the logo inside the window.
+const LOGO_SMALL_PNG: &[u8] = include_bytes!("../assets/amatla-logo-128.png");
+
+pub fn icon() -> egui::IconData {
+    icon_sized(256)
+}
+
+/// The app icon (the Amatla logo) at any size.
 pub fn icon_sized(n: u32) -> egui::IconData {
-    let k = n as f32 / 64.0;
-    let mut rgba = vec![0u8; (n * n * 4) as usize];
-    for y in 0..n {
-        for x in 0..n {
-            let i = ((y * n + x) * 4) as usize;
-            let (fx, fy) = (x as f32 / k, y as f32 / k);
-            let r = 12.0;
-            let cx = fx.clamp(r, 63.0 - r);
-            let cy = fy.clamp(r, 63.0 - r);
-            if (fx - cx).powi(2) + (fy - cy).powi(2) > r * r {
-                continue;
-            }
-            let mut c = [10u8, 102, 194, 255];
-            let t = (fy - 14.0) / 36.0;
-            if (0.0..=1.0).contains(&t) {
-                let left = 32.0 - 14.0 * t;
-                let right = 32.0 + 14.0 * t;
-                if (fx - left).abs() < 3.5 || (fx - right).abs() < 3.5 || ((fy - 38.0).abs() < 3.0 && fx > left && fx < right) {
-                    c = [255, 255, 255, 255];
-                }
-            }
-            rgba[i..i + 4].copy_from_slice(&c);
-        }
-    }
-    egui::IconData { rgba, width: n, height: n }
+    let img = image::load_from_memory(LOGO_PNG).expect("logo PNG").to_rgba8();
+    let img = if img.width() == n { img } else { image::imageops::resize(&img, n, n, image::imageops::FilterType::Lanczos3) };
+    egui::IconData { rgba: img.into_raw(), width: n, height: n }
+}
+
+/// The logo as a texture, for the header and the About screen.
+fn logo_texture(ctx: &egui::Context) -> TextureHandle {
+    let img = image::load_from_memory(LOGO_SMALL_PNG).expect("logo PNG").to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    ctx.load_texture("amatla-logo", color, egui::TextureOptions::LINEAR)
+}
+
+/// Draw the logo in a square of side `side`.
+fn logo(ui: &mut egui::Ui, tex: &TextureHandle, side: f32) {
+    ui.add(egui::Image::new((tex.id(), egui::vec2(side, side))));
 }
 
 enum Job {
     Image { post_id: u64, request: api::ImageRequest },
     Publish { post_id: u64, token: String, version: String, author: String, title: String, text: String, image: Option<String> },
     Verify { token: String },
+    CheckUpdate,
 }
 
 enum Done {
     Image { post_id: u64, result: Result<String, String> },
     Published { post_id: u64, result: Result<String, String> },
     Verified(Result<(String, String), String>),
+    Update(Result<(String, String), String>),
 }
 
 fn spawn_worker(ctx: egui::Context, out: Sender<Done>) -> Sender<Job> {
@@ -97,6 +100,7 @@ fn spawn_worker(ctx: egui::Context, out: Sender<Done>) -> Sender<Job> {
                     Done::Published { post_id, result }
                 }
                 Job::Verify { token } => Done::Verified(api::linkedin_whoami(&token)),
+                Job::CheckUpdate => Done::Update(api::latest_release()),
             };
             let _ = out.send(done);
             ctx.request_repaint();
@@ -111,6 +115,7 @@ enum Tab {
     Registro,
     Perfil,
     Ajustes,
+    Acerca,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -121,6 +126,7 @@ enum RegView {
 
 pub struct App {
     store: Store,
+    logo: TextureHandle,
     dirty: bool,
     persist: bool,
     save_error: Option<String>,
@@ -153,6 +159,12 @@ pub struct App {
     /// Start with Settings scrolled to the bottom (screenshots of the data folder card).
     settings_to_end: bool,
     show_key: bool,
+    /// Checking GitHub for a newer version.
+    checking_update: bool,
+    /// Result of the last check: (latest version, its page) or an error.
+    update_result: Option<Result<(String, String), String>>,
+    /// Filter for the list of third-party licenses.
+    license_filter: String,
     show_token: bool,
     new_section: String,
     screenshot: Option<PathBuf>,
@@ -299,6 +311,7 @@ impl App {
         let net_tx = spawn_worker(cc.egui_ctx.clone(), out_tx);
         let selected = store.posts.iter().find(|p| !p.published).map(|p| p.id);
         Self {
+            logo: logo_texture(&cc.egui_ctx),
             store,
             dirty: fresh && persist,
             persist,
@@ -307,6 +320,7 @@ impl App {
                 Some("registro") => Tab::Registro,
                 Some("perfil") => Tab::Perfil,
                 Some("ajustes") | Some("datos") => Tab::Ajustes,
+                Some("acerca") | Some("about") => Tab::Acerca,
                 _ => Tab::Posts,
             },
             selected,
@@ -333,6 +347,9 @@ impl App {
             folder_prompt: None,
             settings_to_end: start_tab.as_deref() == Some("datos"),
             show_key: false,
+            checking_update: false,
+            update_result: None,
+            license_filter: String::new(),
             show_token: false,
             new_section: String::new(),
             screenshot,
@@ -537,6 +554,10 @@ impl App {
                         }
                     }
                 }
+                Done::Update(r) => {
+                    self.checking_update = false;
+                    self.update_result = Some(r);
+                }
             }
         }
     }
@@ -569,9 +590,7 @@ impl App {
             .frame(egui::Frame::default().fill(Color32::WHITE).inner_margin(Margin::symmetric(20, 12)).stroke(Stroke::new(1.0_f32, BORDER)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), Sense::hover());
-                    ui.painter().rect_filled(r, CornerRadius::same(7), ACCENT);
-                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "A", egui::FontId::proportional(21.0), Color32::WHITE);
+                    logo(ui, &self.logo, 38.0);
                     ui.add_space(6.0);
                     ui.vertical(|ui| {
                         ui.label(RichText::new("Amatla").size(19.0).strong().color(TEXT));
@@ -628,6 +647,7 @@ impl App {
                     (Tab::Registro, t("📚  Log", "📚  Registro"), published.to_string()),
                     (Tab::Perfil, t("👤  My profile", "👤  Mi perfil"), if profile_pending > 0 { tf!("{} changes", "{} cambios", profile_pending) } else { String::new() }),
                     (Tab::Ajustes, t("⚙  Settings", "⚙  Ajustes"), String::new()),
+                    (Tab::Acerca, t("ℹ  About", "ℹ  Acerca de"), format!("v{}", env!("CARGO_PKG_VERSION"))),
                 ];
                 for (tab, label, badge) in items {
                     let sel = self.tab == tab;
@@ -2078,6 +2098,236 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------------ Acerca de
+
+    fn acerca_tab(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        const VERSION: &str = env!("CARGO_PKG_VERSION");
+        const COMMIT: &str = env!("AMATLA_COMMIT");
+        const COMMIT_DATE: &str = env!("AMATLA_COMMIT_DATE");
+        const REPO: &str = env!("CARGO_PKG_REPOSITORY");
+        const LICENSE_TEXT: &str = include_str!("../../LICENSE");
+
+        section_title(ui, t("About Amatla", "Acerca de Amatla"));
+        ui.add_space(8.0);
+        let mut check_update = false;
+        let mut copy_info = false;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // 1. Name, version and what it does.
+            card(ui, false, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    logo(ui, &self.logo, 64.0);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Amatla").size(22.0).strong().color(TEXT));
+                            chip(ui, format!("v{VERSION}"), ACCENT_DARK, BLUE_BG);
+                        });
+                        ui.label(RichText::new(t(
+                            "Write, illustrate and publish your LinkedIn posts, and keep a log of everything you publish.",
+                            "Escribe, ilustra y publica tus mensajes de LinkedIn, y lleva un registro de todo lo que publicas.",
+                        )).color(MUTED));
+                    });
+                });
+                ui.add_space(6.0);
+                // 9. Build details.
+                ui.label(RichText::new(if COMMIT_DATE.is_empty() {
+                    tf!("Build: {}", "Compilación: {}", COMMIT)
+                } else {
+                    tf!("Build: {} ({})", "Compilación: {} ({})", COMMIT, COMMIT_DATE)
+                }).size(12.5).color(MUTED));
+                // 2. Author.
+                ui.label(RichText::new("© 2026 Victor Garcia Sanchez (vgarcias)").size(12.5).color(MUTED));
+            });
+            ui.add_space(10.0);
+
+            // 10 + 4 + 8. Updates, links and support.
+            card(ui, false, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(t("🔄 Updates and help", "🔄 Actualizaciones y ayuda")).size(17.0).strong());
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if self.checking_update {
+                        ui.spinner();
+                        ui.label(t("Checking…", "Revisando…"));
+                    } else if primary(ui, t("Check for updates", "Buscar actualizaciones")).clicked() {
+                        check_update = true;
+                    }
+                    match &self.update_result {
+                        Some(Ok((latest, page))) if api::version_newer(latest, VERSION) => {
+                            ui.label(RichText::new(tf!("Version {} is available.", "Hay una versión nueva: {}.", latest)).color(ORANGE).strong());
+                            if ui.link(t("Download it", "Descargarla")).clicked() {
+                                ctx.open_url(egui::OpenUrl::new_tab(page));
+                            }
+                        }
+                        Some(Ok(_)) => {
+                            ui.label(RichText::new(t("✔ You have the latest version.", "✔ Tienes la versión más reciente.")).color(GREEN));
+                        }
+                        Some(Err(e)) => {
+                            ui.label(RichText::new(format!("⚠ {e}")).color(RED));
+                        }
+                        None => {}
+                    }
+                });
+                ui.label(RichText::new(t(
+                    "Amatla only contacts GitHub when you press this button.",
+                    "Amatla solo consulta GitHub cuando pulsas este botón.",
+                )).size(12.5).color(MUTED));
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (label, url) in [
+                        (t("Source code", "Código fuente"), REPO.to_string()),
+                        (t("All versions", "Todas las versiones"), format!("{REPO}/releases")),
+                        (t("Report a problem", "Reportar un problema"), format!("{REPO}/issues")),
+                    ] {
+                        if ui.link(label).clicked() {
+                            ctx.open_url(egui::OpenUrl::new_tab(url));
+                        }
+                        ui.label("·");
+                    }
+                    if ui.button(t("📋 Copy system info", "📋 Copiar información del sistema")).on_hover_text(t(
+                        "Copies the version, system and image service, to paste into a problem report. It contains no keys or tokens.",
+                        "Copia la versión, el sistema y el servicio de imágenes, para pegarlos en un reporte. No incluye claves ni tokens.",
+                    )).clicked() {
+                        copy_info = true;
+                    }
+                });
+            });
+            ui.add_space(10.0);
+
+            // 7. Where the data lives.
+            card(ui, false, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(t("💾 Your data", "💾 Tus datos")).size(17.0).strong());
+                let same = !store::custom_data_dir();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(if same {
+                        t("Posts, profile, images, keys and settings:", "Mensajes, perfil, imágenes, claves y ajustes:")
+                    } else {
+                        t("Posts, profile and images:", "Mensajes, perfil e imágenes:")
+                    }).color(MUTED));
+                    ui.label(RichText::new(store::data_dir().display().to_string()).strong().color(TEXT));
+                    if ui.button(t("📂 Open", "📂 Abrir")).clicked() {
+                        open_folder(&store::data_dir());
+                    }
+                });
+                if !same {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(t("Keys and settings of this computer:", "Claves y ajustes de esta computadora:")).color(MUTED));
+                        ui.label(RichText::new(store::base_dir().display().to_string()).strong().color(TEXT));
+                        if ui.button(t("📂 Open", "📂 Abrir")).on_hover_text(t("Holds your keys and tokens: don't share its contents.", "Guarda tus claves y tokens: no compartas su contenido.")).clicked() {
+                            open_folder(&store::base_dir());
+                        }
+                    });
+                }
+                ui.label(RichText::new(t(
+                    "Amatla has no account or server of its own: everything stays on your computer.",
+                    "Amatla no tiene cuenta ni servidor propio: todo se queda en tu computadora.",
+                )).color(MUTED));
+            });
+            ui.add_space(10.0);
+
+            // 6. Third-party services.
+            card(ui, false, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(t("🌍 Services you connect", "🌍 Servicios que conectas")).size(17.0).strong());
+                ui.label(RichText::new(t(
+                    "When you create an image, Amatla sends the post text and the image instructions to the service you chose \
+                     (Cloudflare, OpenRouter or Google Gemini). When you publish, it sends the post and its image to LinkedIn. \
+                     Each service applies its own terms, privacy policy, limits and prices, and uses your own key or token: \
+                     you are responsible for that account and its use. Amatla is not affiliated with any of them.",
+                    "Cuando creas una imagen, Amatla envía el texto del mensaje y las instrucciones de la imagen al servicio que elegiste \
+                     (Cloudflare, OpenRouter o Google Gemini). Cuando publicas, envía el mensaje y su imagen a LinkedIn. \
+                     Cada servicio aplica sus propios términos, política de privacidad, límites y precios, y usa tu propia clave o token: \
+                     tú eres responsable de esa cuenta y de su uso. Amatla no está afiliado a ninguno de ellos.",
+                )).color(MUTED));
+                ui.horizontal_wrapped(|ui| {
+                    for (label, url) in [
+                        ("Cloudflare", "https://www.cloudflare.com/website-terms/"),
+                        ("OpenRouter", "https://openrouter.ai/terms"),
+                        ("Google Gemini", "https://ai.google.dev/gemini-api/terms"),
+                        ("LinkedIn", "https://www.linkedin.com/legal/l/api-terms-of-use"),
+                    ] {
+                        if ui.link(tf!("{} terms", "Términos de {}", label)).clicked() {
+                            ctx.open_url(egui::OpenUrl::new_tab(url));
+                        }
+                    }
+                });
+            });
+            ui.add_space(10.0);
+
+            // 3. Amatla's license.
+            card(ui, false, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(t("📜 License", "📜 Licencia")).size(17.0).strong());
+                ui.label(RichText::new(t(
+                    "Amatla is free software under the MIT license: you can use, copy, modify and share it, also commercially, \
+                     as long as you keep the copyright and license notice. It comes without any warranty.",
+                    "Amatla es software libre con licencia MIT: puedes usarlo, copiarlo, modificarlo y compartirlo, también con fines comerciales, \
+                     siempre que conserves el aviso de copyright y de licencia. Se ofrece sin ninguna garantía.",
+                )).color(MUTED));
+                egui::CollapsingHeader::new(t("Read the full license", "Leer la licencia completa"))
+                    .id_salt("own_license")
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(LICENSE_TEXT).monospace().size(12.0).color(TEXT));
+                    });
+            });
+            ui.add_space(10.0);
+
+            // 5. Third-party licenses.
+            card(ui, false, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(t("🧩 Third-party licenses", "🧩 Licencias de terceros")).size(17.0).strong());
+                ui.label(RichText::new(tf!(
+                    "Amatla is built with {} open-source libraries. These are their licenses.",
+                    "Amatla está hecho con {} bibliotecas de código abierto. Estas son sus licencias.",
+                    third_party::CRATES.len()
+                )).color(MUTED));
+                ui.horizontal(|ui| {
+                    ui.label("🔍");
+                    ui.add(egui::TextEdit::singleline(&mut self.license_filter).hint_text(t("Search a library or license", "Busca una biblioteca o licencia")).desired_width(280.0));
+                });
+                ui.add_space(4.0);
+                let filter = self.license_filter.trim().to_lowercase();
+                for (name, version, license, text) in third_party::CRATES {
+                    if !filter.is_empty() && !name.to_lowercase().contains(&filter) && !license.to_lowercase().contains(&filter) {
+                        continue;
+                    }
+                    egui::CollapsingHeader::new(RichText::new(format!("{name} {version}  —  {license}")).size(13.5))
+                        .id_salt(("tp", *name, *version))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(third_party::TEXTS[*text]).monospace().size(11.5).color(TEXT));
+                        });
+                }
+            });
+        });
+
+        if check_update {
+            self.checking_update = true;
+            self.update_result = None;
+            let _ = self.net_tx.send(Job::CheckUpdate);
+        }
+        if copy_info {
+            let s = &self.store.settings;
+            let info = format!(
+                "Amatla {VERSION} ({COMMIT}{}{})\n{}: {} {}\n{}: {}\n{}: {}{}\n{}: {}",
+                if COMMIT_DATE.is_empty() { "" } else { ", " },
+                COMMIT_DATE,
+                t("System", "Sistema"),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                t("Language", "Idioma"),
+                i18n::get().code(),
+                t("Image service", "Servicio de imágenes"),
+                provider_name(&s.image_provider),
+                if self.image_ready() { "" } else { t(" (not set up)", " (sin configurar)") },
+                t("Version type", "Tipo de versión"),
+                if store::is_portable() { t("portable", "portable") } else { t("installed", "instalada") },
+            );
+            self.copy_text(ctx, &info);
+        }
+    }
+
     fn screenshot_step(&mut self, ctx: &egui::Context) {
         let Some(path) = self.screenshot.clone() else { return };
         self.frames += 1;
@@ -2186,6 +2436,7 @@ impl eframe::App for App {
                 Tab::Registro => self.registro_tab(ctx, ui),
                 Tab::Perfil => self.perfil_tab(ctx, ui),
                 Tab::Ajustes => self.ajustes_tab(ctx, ui),
+                Tab::Acerca => self.acerca_tab(ctx, ui),
             });
         self.bulk_window(ctx);
         self.publish_window(ctx);
@@ -2211,7 +2462,7 @@ impl eframe::App for App {
                 self.toast = None;
             }
         }
-        if !self.generating.is_empty() || !self.publishing.is_empty() || self.verifying {
+        if !self.generating.is_empty() || !self.publishing.is_empty() || self.verifying || self.checking_update {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
 

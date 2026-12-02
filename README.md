@@ -135,18 +135,21 @@ Scripts de empaquetado en [`app/packaging/`](app/packaging):
 
 ```
 app/
+├── build.rs       # commit, licencias de terceros e icono del .exe (al compilar)
+├── assets/        # logo que va dentro de la app
 ├── src/
 │   ├── main.rs    # arranque y ventana
-│   ├── app.rs     # interfaz: publicaciones, registro, perfil, ajustes
+│   ├── app.rs     # interfaz: publicaciones, registro, perfil, ajustes, acerca de
 │   ├── store.rs   # datos locales, carpeta portable, guardado
-│   ├── api.rs     # imágenes (Cloudflare, OpenRouter, Gemini) y LinkedIn
+│   ├── api.rs     # imágenes (Cloudflare, OpenRouter, Gemini), LinkedIn y actualizaciones
 │   └── i18n.rs    # textos en inglés y español
-└── packaging/     # instalador de Windows y scripts para macOS y Linux
+└── packaging/     # instalador de Windows, scripts para macOS y Linux,
+                   # y make_brand_images.py (genera los logos desde branding/)
 ```
 
 ## Estado del proyecto
 
-Versión **0.2.0**, en desarrollo activo.
+Versión **0.3.0**, en desarrollo activo.
 
 - ✅ Windows (portable): probada.
 - 🟡 Windows (instalador): se genera con GitHub Actions; falta probarlo.

@@ -1,8 +1,9 @@
 [package]
 name = "amatla"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
+repository = "https://github.com/vgarcias/amatla"
 
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
@@ -22,3 +23,11 @@ eframe = { version = "0.31", default-features = false, features = ["default_font
 
 [profile.release]
 opt-level = 2
+
+# build.rs reads `cargo metadata` to list the third-party licenses.
+[build-dependencies]
+serde_json = "1"
+
+# build.rs embeds packaging/amatla.ico in Amatla.exe (icon in Explorer and the taskbar).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

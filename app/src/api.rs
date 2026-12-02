@@ -467,3 +467,29 @@ mod tests {
         assert!(!is_free_tier_without_quota("Resource has been exhausted"));
     }
 }
+
+/// The newest published release on GitHub: (version without the "v", page URL).
+pub fn latest_release() -> Result<(String, String), String> {
+    let repo = env!("CARGO_PKG_REPOSITORY").trim_end_matches('/');
+    let url = format!("{}/releases/latest", repo.replace("https://github.com/", "https://api.github.com/repos/"));
+    let v: Value = ureq::get(&url)
+        .set("User-Agent", "amatla")
+        .set("Accept", "application/vnd.github+json")
+        .timeout(Duration::from_secs(20))
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Status(404, _) => t("No published versions were found yet.", "Todavía no hay versiones publicadas.").to_string(),
+            e => http_error("GitHub", e),
+        })?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+    let tag = v["tag_name"].as_str().ok_or(t("GitHub did not return a version.", "GitHub no devolvió una versión."))?;
+    let page = v["html_url"].as_str().map(str::to_string).unwrap_or_else(|| format!("{repo}/releases/latest"));
+    Ok((tag.trim_start_matches(['v', 'V']).to_string(), page))
+}
+
+/// True when version `a` (like "0.10.1") is newer than `b`.
+pub fn version_newer(a: &str, b: &str) -> bool {
+    let parse = |s: &str| -> Vec<u64> { s.split(['.', '-', '+']).take(3).map(|p| p.parse().unwrap_or(0)).collect() };
+    parse(a) > parse(b)
+}

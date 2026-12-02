@@ -23,7 +23,11 @@ OutputBaseFilename=Amatla-windows-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\Amatla.exe
+UninstallDisplayIcon={app}\amatla.ico
+; Logo (made by make_brand_images.py from branding/Amatla-logo.png).
+SetupIconFile=amatla.ico
+WizardSmallImageFile=wizard-small-100.bmp,wizard-small-125.bmp,wizard-small-150.bmp,wizard-small-175.bmp,wizard-small-200.bmp
+WizardImageFile=wizard-large-100.bmp,wizard-large-125.bmp,wizard-large-150.bmp,wizard-large-175.bmp,wizard-large-200.bmp
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile=..\..\LICENSE
@@ -38,10 +42,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\target\release\amatla.exe"; DestDir: "{app}"; DestName: "Amatla.exe"; Flags: ignoreversion
 Source: "README.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "amatla.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Amatla"; Filename: "{app}\Amatla.exe"
-Name: "{autodesktop}\Amatla"; Filename: "{app}\Amatla.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Amatla"; Filename: "{app}\Amatla.exe"; IconFilename: "{app}\amatla.ico"
+Name: "{autodesktop}\Amatla"; Filename: "{app}\Amatla.exe"; IconFilename: "{app}\amatla.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Amatla.exe"; Description: "{cm:LaunchProgram,Amatla}"; Flags: nowait postinstall skipifsilent
