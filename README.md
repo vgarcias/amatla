@@ -149,7 +149,7 @@ app/
 
 ## Estado del proyecto
 
-Versión **0.3.0**, en desarrollo activo.
+Versión **0.3.1**, en desarrollo activo.
 
 - ✅ Windows (portable): probada.
 - 🟡 Windows (instalador): se genera con GitHub Actions; falta probarlo.
