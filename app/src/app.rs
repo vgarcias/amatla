@@ -232,12 +232,24 @@ const OPENROUTER_MODELS: [(&str, &str); 4] = [
 ];
 
 fn chip(ui: &mut egui::Ui, text: impl Into<String>, fg: Color32, bg: Color32) {
+    let text = RichText::new(text.into()).color(fg).size(12.5);
+    // A chip never breaks its text: if it doesn't fit on this row, it moves whole to the next one.
+    let galley = egui::WidgetText::from(text.clone()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    let needed = galley.size().x + 16.0;
+    if ui.layout().main_wrap && needed > ui.available_width() && ui.available_width() < ui.max_rect().width() {
+        ui.end_row();
+    }
     egui::Frame::default()
         .fill(bg)
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(8, 2))
         .show(ui, |ui| {
-            ui.label(RichText::new(text.into()).color(fg).size(12.5));
+            ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
         });
 }
 
