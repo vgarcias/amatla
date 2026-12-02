@@ -1,5 +1,7 @@
-# Builds Amatla for Windows (portable), macOS and Linux on GitHub's computers.
-# Run it from the "Actions" tab (Run workflow) or by pushing a tag like v0.2.0.
+# Builds Amatla for Windows (installer + portable), macOS and Linux on GitHub's computers.
+# - Run it from the "Actions" tab (Run workflow) to get the files as build artifacts.
+# - Push a tag like v0.2.0 and it also publishes them as a GitHub Release
+#   (the download links in the README always point to the latest release).
 name: Build Amatla
 
 on:
@@ -22,12 +24,21 @@ jobs:
       - name: Package portable zip
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist/Amatla-windows-portable | Out-Null
+          New-Item -ItemType Directory -Force dist/Amatla-windows-portable/AmatlaData | Out-Null
           Copy-Item target/release/amatla.exe dist/Amatla-windows-portable/Amatla.exe
           Copy-Item packaging/portable.txt, packaging/README.txt dist/Amatla-windows-portable/
           Compress-Archive -Path dist/Amatla-windows-portable -DestinationPath dist/Amatla-windows-portable.zip -Force
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" packaging/amatla.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with: { name: Amatla-windows-portable, path: app/dist/Amatla-windows-portable.zip }
+      - uses: actions/upload-artifact@v4
+        with: { name: Amatla-windows-setup, path: app/dist/Amatla-windows-setup.exe }
 
   macos:
     runs-on: macos-latest
@@ -47,3 +58,27 @@ jobs:
       - run: sh packaging/build-linux.sh
       - uses: actions/upload-artifact@v4
         with: { name: Amatla-linux, path: app/dist/Amatla-linux-x86_64.tar.gz }
+
+  # Only for tags (v*): attach every package to a GitHub Release.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: ls -l dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Amatla ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/Amatla-windows-setup.exe
+            dist/Amatla-windows-portable.zip
+            dist/Amatla-macos.zip
+            dist/Amatla-linux-x86_64.tar.gz

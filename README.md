@@ -74,13 +74,30 @@ Las herramientas de IA (Claude, ChatGPT, Gemini…) son excelentes para redactar
 
 ## Descarga e instalación
 
-Los paquetes se generan con GitHub Actions: pestaña **Actions → Build Amatla → Run workflow**, o automáticamente al publicar una etiqueta `v*`.
+[![Última versión](https://img.shields.io/github/v/release/vgarcias/amatla?label=versi%C3%B3n)](https://github.com/vgarcias/amatla/releases/latest)
+[![Build Amatla](https://github.com/vgarcias/amatla/actions/workflows/release.yml/badge.svg)](https://github.com/vgarcias/amatla/actions/workflows/release.yml)
 
-| Sistema | Cómo usarla |
-|---|---|
-| **Windows** | Descomprime `Amatla-windows-portable.zip` y abre `Amatla.exe`. No requiere instalación. |
-| **macOS** | Descomprime y abre `Amatla.app`. La primera vez: clic derecho → **Abrir** (la app no está firmada por Apple). |
-| **Linux** | Extrae el `.tar.gz` y ejecuta `./amatla`, o `./install.sh` para agregarla al menú. |
+Descarga la versión más reciente para tu sistema:
+
+| Sistema | Descarga | Cómo usarla |
+|---|---|---|
+| **Windows** (instalador) | [⬇️ Amatla-windows-setup.exe](https://github.com/vgarcias/amatla/releases/latest/download/Amatla-windows-setup.exe) | Ejecuta el instalador. No pide permisos de administrador; crea un acceso en el menú Inicio. Los datos se guardan en tu carpeta de usuario. |
+| **Windows** (portable) | [⬇️ Amatla-windows-portable.zip](https://github.com/vgarcias/amatla/releases/latest/download/Amatla-windows-portable.zip) | Descomprime y abre `Amatla.exe`. No requiere instalación; los datos viajan con el programa en `AmatlaData`. |
+| **macOS** (Apple Silicon e Intel) | [⬇️ Amatla-macos.zip](https://github.com/vgarcias/amatla/releases/latest/download/Amatla-macos.zip) | Descomprime y abre `Amatla.app`. La primera vez: clic derecho → **Abrir** (la app no está firmada por Apple). |
+| **Linux** (x86_64) | [⬇️ Amatla-linux-x86_64.tar.gz](https://github.com/vgarcias/amatla/releases/latest/download/Amatla-linux-x86_64.tar.gz) | Extrae y ejecuta `./amatla`, o `./install.sh` para agregarla al menú. |
+
+Todas las versiones anteriores están en [Releases](https://github.com/vgarcias/amatla/releases).
+
+<details>
+<summary>Cómo se generan los paquetes</summary>
+
+El flujo [`.github/workflows/release.yml`](.github/workflows/release.yml) compila las cuatro versiones con GitHub Actions:
+
+- **Al publicar una etiqueta `v*`** (por ejemplo `git tag v0.2.0 && git push origin v0.2.0`), compila todo y crea un *Release* con los cuatro archivos; los enlaces de arriba apuntan siempre al más reciente.
+- **Manualmente** desde **Actions → Build Amatla → Run workflow**: los archivos quedan como *artifacts* de esa ejecución, sin crear un Release.
+
+El instalador de Windows se arma con [Inno Setup](https://jrsoftware.org/isinfo.php) a partir de [`app/packaging/amatla.iss`](app/packaging/amatla.iss).
+</details>
 
 ## Primeros pasos
 
@@ -100,6 +117,7 @@ cargo run --release
 ```
 
 Scripts de empaquetado en [`app/packaging/`](app/packaging):
+- `amatla.iss` arma el instalador de Windows (Inno Setup).
 - `build-linux.sh` arma la versión de Linux.
 - `build-macos.sh` arma la de macOS; debe correr en una Mac.
 
@@ -116,7 +134,7 @@ app/
 │   ├── store.rs   # datos locales, carpeta portable, guardado
 │   ├── api.rs     # Gemini (imágenes) y LinkedIn (publicación)
 │   └── i18n.rs    # textos en inglés y español
-└── packaging/     # scripts para Windows, macOS y Linux
+└── packaging/     # instalador de Windows y scripts para macOS y Linux
 ```
 
 ## Estado del proyecto
@@ -124,6 +142,7 @@ app/
 Versión **0.1.0**, en desarrollo activo.
 
 - ✅ Windows (portable): probada.
+- 🟡 Windows (instalador): se genera con GitHub Actions; falta probarlo.
 - 🟡 Linux: compila; falta probarla en un equipo Linux.
 - 🟡 macOS: se compila con GitHub Actions; falta la primera compilación y probarla.
 - 🟡 Las conexiones con Gemini y LinkedIn están implementadas; falta validarlas con claves reales.
