@@ -16,6 +16,7 @@ fn http_error(service: &str, e: ureq::Error) -> String {
                     v["error"]["message"]
                         .as_str()
                         .or(v["message"].as_str())
+                        .or(v["errors"][0]["message"].as_str())
                         .map(String::from)
                 })
                 .unwrap_or_else(|| body.chars().take(300).collect());
@@ -32,9 +33,26 @@ fn http_error(service: &str, e: ureq::Error) -> String {
                     service
                 );
             }
+            if is_cloudflare_daily_limit(&detail) {
+                return tf!(
+                    "{} answered {}: today's free allowance (10,000 neurons) is used up. It renews at 00:00 UTC; \
+                     meanwhile you can drag your own image onto the window.",
+                    "{} respondió {}: se agotó la cuota gratuita de hoy (10,000 neuronas). Se renueva a las 00:00 UTC; \
+                     mientras tanto puedes arrastrar una imagen propia a la ventana.",
+                    service, code
+                );
+            }
+            if code == 402 {
+                return tf!(
+                    "{} answered 402: your account has no credit left. Add credit and try again: {}",
+                    "{} respondió 402: tu cuenta no tiene saldo. Agrega crédito y vuelve a intentar: {}",
+                    service, detail
+                );
+            }
             let hint = match code {
                 401 => t(" (the key or token is not valid or has expired)", " (la clave o el token no es válido o ya venció)"),
                 403 => t(" (your access is not allowed to do this)", " (tu acceso no tiene permiso para esto)"),
+                404 => t(" (not found: check the account ID or the model name)", " (no se encontró: revisa el ID de cuenta o el nombre del modelo)"),
                 429 if detail.contains("PerDay") || detail.contains("per day") => {
                     t(" (daily quota used up; try again tomorrow)", " (se agotó la cuota del día; vuelve a intentar mañana)")
                 }
@@ -51,6 +69,12 @@ fn http_error(service: &str, e: ureq::Error) -> String {
 /// not include the model (e.g. image generation): no amount of waiting fixes it.
 fn is_free_tier_without_quota(detail: &str) -> bool {
     detail.contains("free_tier") && detail.contains("limit: 0")
+}
+
+/// Cloudflare Workers AI refuses with a message about the daily free neurons.
+fn is_cloudflare_daily_limit(detail: &str) -> bool {
+    let d = detail.to_lowercase();
+    d.contains("neurons") && (d.contains("daily") || d.contains("free allocation") || d.contains("used up"))
 }
 
 pub fn image_prompt(style: &str, hint: &str, title: &str, text: &str) -> String {
@@ -76,12 +100,160 @@ pub fn image_prompt(style: &str, hint: &str, title: &str, text: &str) -> String 
     p
 }
 
+/// What is needed to ask any of the image services for a picture.
+pub struct ImageRequest {
+    pub provider: String,
+    pub prompt: String,
+    pub aspect: String,
+    pub gemini_key: String,
+    pub gemini_model: String,
+    pub cloudflare_account: String,
+    pub cloudflare_token: String,
+    pub openrouter_key: String,
+    pub openrouter_model: String,
+}
+
+/// Asks the chosen service for an image. Returns (bytes, extension).
+pub fn create_image(r: &ImageRequest) -> Result<(Vec<u8>, String), String> {
+    match r.provider.as_str() {
+        "gemini" => gemini_image(&r.gemini_key, &r.gemini_model, &r.aspect, &r.prompt),
+        "openrouter" => openrouter_image(&r.openrouter_key, &r.openrouter_model, &r.aspect, &r.prompt),
+        _ => cloudflare_image(&r.cloudflare_account, &r.cloudflare_token, &r.aspect, &r.prompt),
+    }
+}
+
+fn ext_for(mime: &str) -> &'static str {
+    match mime {
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/webp" => "webp",
+        _ => "png",
+    }
+}
+
+fn decode_b64(data: &str, service: &str) -> Result<Vec<u8>, String> {
+    // Some services send a data: URL instead of bare base64.
+    let data = data.split_once("base64,").map(|(_, d)| d).unwrap_or(data);
+    base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .map_err(|e| tf!("Damaged image from {}: {}", "Imagen de {} dañada: {}", service, e))
+}
+
+pub const CLOUDFLARE_MODEL: &str = "@cf/black-forest-labs/flux-1-schnell";
+/// FLUX.1 [schnell] on Cloudflare accepts at most 2048 characters of prompt.
+const CLOUDFLARE_PROMPT_MAX: usize = 2048;
+
+/// Free image from Cloudflare Workers AI (FLUX.1 schnell). It always draws a square, so the
+/// picture is then cut to the chosen shape.
+pub fn cloudflare_image(account: &str, token: &str, aspect: &str, prompt: &str) -> Result<(Vec<u8>, String), String> {
+    if account.trim().is_empty() || token.trim().is_empty() {
+        return Err(t(
+            "The Cloudflare account ID or token is missing (go to Settings).",
+            "Falta el ID de cuenta o el token de Cloudflare (ve a Ajustes).",
+        )
+        .into());
+    }
+    let url = format!("https://api.cloudflare.com/client/v4/accounts/{}/ai/run/{CLOUDFLARE_MODEL}", account.trim());
+    let prompt: String = prompt.chars().take(CLOUDFLARE_PROMPT_MAX).collect();
+    let v: Value = ureq::post(&url)
+        .set("Authorization", &format!("Bearer {}", token.trim()))
+        .timeout(Duration::from_secs(180))
+        .send_json(json!({ "prompt": prompt, "steps": 8 }))
+        .map_err(|e| http_error("Cloudflare", e))?
+        .into_json()
+        .map_err(|e| tf!("Unreadable answer from {}: {}", "Respuesta de {} ilegible: {}", "Cloudflare", e))?;
+    let data = v["result"]["image"].as_str().or(v["image"].as_str()).ok_or_else(|| {
+        tf!(
+            "Cloudflare did not return an image. {}",
+            "Cloudflare no devolvió una imagen. {}",
+            v.to_string().chars().take(300).collect::<String>()
+        )
+    })?;
+    let bytes = decode_b64(data, "Cloudflare")?;
+    crop_to_aspect(&bytes, aspect)
+}
+
+/// Cuts the centre of a picture to a shape such as "4:5" or "16:9" and returns it as JPEG.
+/// A square ("1:1"), an unknown shape or a picture that cannot be read is returned unchanged.
+pub fn crop_to_aspect(bytes: &[u8], aspect: &str) -> Result<(Vec<u8>, String), String> {
+    let unchanged = || {
+        let ext = match image::guess_format(bytes) {
+            Ok(image::ImageFormat::Png) => "png",
+            Ok(image::ImageFormat::WebP) => "webp",
+            _ => "jpg",
+        };
+        Ok((bytes.to_vec(), ext.to_string()))
+    };
+    let Some((w, h)) = aspect.split_once(':').and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))) else {
+        return unchanged();
+    };
+    if w == 0 || h == 0 || w == h {
+        return unchanged();
+    }
+    let Ok(img) = image::load_from_memory(bytes) else { return unchanged() };
+    let (iw, ih) = (img.width(), img.height());
+    // Largest centred box with the requested shape.
+    let (cw, ch) = if iw as u64 * h as u64 > ih as u64 * w as u64 {
+        ((ih as u64 * w as u64 / h as u64) as u32, ih)
+    } else {
+        (iw, (iw as u64 * h as u64 / w as u64) as u32)
+    };
+    let cropped = img.crop_imm((iw - cw) / 2, (ih - ch) / 2, cw, ch).to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92)
+        .encode_image(&cropped)
+        .map_err(|e| tf!("Could not cut the image: {}", "No se pudo recortar la imagen: {}", e))?;
+    Ok((out.into_inner(), "jpg".into()))
+}
+
+/// Paid image through OpenRouter's Images API (one key for Nano Banana, GPT Image, Seedream, FLUX…).
+pub fn openrouter_image(key: &str, model: &str, aspect: &str, prompt: &str) -> Result<(Vec<u8>, String), String> {
+    if key.trim().is_empty() {
+        return Err(t("The OpenRouter key is missing (go to Settings).", "Falta la clave de OpenRouter (ve a Ajustes).").into());
+    }
+    let model = if model.trim().is_empty() { "google/gemini-3.1-flash-image" } else { model.trim() };
+    let mut body = json!({ "model": model, "prompt": prompt, "response_format": "b64_json" });
+    if !aspect.trim().is_empty() {
+        body["aspect_ratio"] = json!(aspect.trim());
+    }
+    let v: Value = ureq::post("https://openrouter.ai/api/v1/images")
+        .set("Authorization", &format!("Bearer {}", key.trim()))
+        .set("X-Title", "Amatla")
+        .timeout(Duration::from_secs(240))
+        .send_json(body)
+        .map_err(|e| http_error("OpenRouter", e))?
+        .into_json()
+        .map_err(|e| tf!("Unreadable answer from {}: {}", "Respuesta de {} ilegible: {}", "OpenRouter", e))?;
+    let first = &v["data"][0];
+    if let Some(data) = first["b64_json"].as_str() {
+        let bytes = decode_b64(data, "OpenRouter")?;
+        let ext = first["media_type"].as_str().map(ext_for).unwrap_or_else(|| ext_for(""));
+        return Ok((bytes, ext.into()));
+    }
+    // If only a temporary link comes back, download it.
+    if let Some(link) = first["url"].as_str() {
+        let resp = ureq::get(link)
+            .timeout(Duration::from_secs(120))
+            .call()
+            .map_err(|e| http_error("OpenRouter", e))?;
+        let ext = ext_for(resp.content_type());
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes)
+            .map_err(|e| tf!("Could not download the image: {}", "No se pudo descargar la imagen: {}", e))?;
+        return Ok((bytes, ext.into()));
+    }
+    Err(tf!(
+        "OpenRouter did not return an image. {}",
+        "OpenRouter no devolvió una imagen. {}",
+        v.to_string().chars().take(300).collect::<String>()
+    ))
+}
+
 /// Pide una imagen a Gemini. Devuelve (bytes, extensión).
 pub fn gemini_image(key: &str, model: &str, aspect: &str, prompt: &str) -> Result<(Vec<u8>, String), String> {
     if key.trim().is_empty() {
         return Err(t("The Gemini key is missing (go to Settings).", "Falta la clave de Gemini (ve a Ajustes).").into());
     }
-    let model = if model.trim().is_empty() { "gemini-2.5-flash-image" } else { model.trim() };
+    let model = if model.trim().is_empty() { crate::store::GEMINI_MODEL } else { model.trim() };
     let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
     let mut gen = json!({ "responseModalities": ["TEXT", "IMAGE"] });
     if !aspect.trim().is_empty() {
@@ -252,7 +424,33 @@ pub fn linkedin_publish(
 
 #[cfg(test)]
 mod tests {
-    use super::is_free_tier_without_quota;
+    use super::{crop_to_aspect, is_cloudflare_daily_limit, is_free_tier_without_quota};
+
+    fn square_jpeg(n: u32) -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(n, n, image::Rgb([20, 90, 200]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::codecs::jpeg::JpegEncoder::new(&mut out).encode_image(&img).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn crops_square_to_requested_shape() {
+        let sq = square_jpeg(1000);
+        let (b, ext) = crop_to_aspect(&sq, "16:9").unwrap();
+        let img = image::load_from_memory(&b).unwrap();
+        assert_eq!((img.width(), img.height(), ext.as_str()), (1000, 562, "jpg"));
+        let (b, _) = crop_to_aspect(&sq, "4:5").unwrap();
+        let img = image::load_from_memory(&b).unwrap();
+        assert_eq!((img.width(), img.height()), (800, 1000));
+        let (b, ext) = crop_to_aspect(&sq, "1:1").unwrap();
+        assert_eq!((b, ext.as_str()), (sq, "jpg"));
+    }
+
+    #[test]
+    fn detects_cloudflare_daily_limit() {
+        assert!(is_cloudflare_daily_limit("4006: you have used up your daily free allocation of 10,000 neurons, please upgrade"));
+        assert!(!is_cloudflare_daily_limit("Authentication error"));
+    }
 
     #[test]
     fn detects_free_tier_with_zero_quota() {

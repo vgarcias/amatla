@@ -60,7 +60,7 @@ pub fn icon_sized(n: u32) -> egui::IconData {
 }
 
 enum Job {
-    Image { post_id: u64, prompt: String, key: String, model: String, aspect: String },
+    Image { post_id: u64, request: api::ImageRequest },
     Publish { post_id: u64, token: String, version: String, author: String, title: String, text: String, image: Option<String> },
     Verify { token: String },
 }
@@ -76,8 +76,8 @@ fn spawn_worker(ctx: egui::Context, out: Sender<Done>) -> Sender<Job> {
     std::thread::spawn(move || {
         while let Ok(job) = rx.recv() {
             let done = match job {
-                Job::Image { post_id, prompt, key, model, aspect } => {
-                    let result = api::gemini_image(&key, &model, &aspect, &prompt)
+                Job::Image { post_id, request } => {
+                    let result = api::create_image(&request)
                         .and_then(|(bytes, ext)| store::save_image_bytes(post_id, &bytes, &ext));
                     Done::Image { post_id, result }
                 }
@@ -201,6 +201,23 @@ fn placeholder(ui: &mut egui::Ui, size: Vec2, seed: u64, label: Option<&str>) ->
     }
     resp
 }
+
+/// Name shown to people for each image service.
+fn provider_name(p: &str) -> &'static str {
+    match p {
+        "gemini" => "Gemini",
+        "openrouter" => "OpenRouter",
+        _ => "Cloudflare",
+    }
+}
+
+/// Paid models offered for OpenRouter (any other id can be typed in).
+const OPENROUTER_MODELS: [(&str, &str); 4] = [
+    ("google/gemini-3.1-flash-image", "Nano Banana 2 (Google)"),
+    ("openai/gpt-image-2", "GPT Image 2 (OpenAI)"),
+    ("bytedance-seed/seedream-5-0-lite", "Seedream 5.0 Lite (ByteDance)"),
+    ("black-forest-labs/flux-3-image", "FLUX 3 (Black Forest Labs)"),
+];
 
 fn chip(ui: &mut egui::Ui, text: impl Into<String>, fg: Color32, bg: Color32) {
     egui::Frame::default()
@@ -353,8 +370,14 @@ impl App {
         self.store.posts.iter().position(|p| p.id == id)
     }
 
-    fn gemini_ready(&self) -> bool {
-        !self.store.settings.gemini_key.trim().is_empty()
+    /// Whether the chosen image service has what it needs.
+    fn image_ready(&self) -> bool {
+        let s = &self.store.settings;
+        match s.image_provider.as_str() {
+            "gemini" => !s.gemini_key.trim().is_empty(),
+            "openrouter" => !s.openrouter_key.trim().is_empty(),
+            _ => !s.cloudflare_account.trim().is_empty() && !s.cloudflare_token.trim().is_empty(),
+        }
     }
 
     fn linkedin_ready(&self) -> bool {
@@ -371,10 +394,17 @@ impl App {
         let prompt = api::image_prompt(&s.image_style, &p.image_hint, &p.title, &p.text);
         let job = Job::Image {
             post_id: id,
-            prompt,
-            key: s.gemini_key.clone(),
-            model: s.gemini_model.clone(),
-            aspect: s.aspect.clone(),
+            request: api::ImageRequest {
+                provider: s.image_provider.clone(),
+                prompt,
+                aspect: s.aspect.clone(),
+                gemini_key: s.gemini_key.clone(),
+                gemini_model: s.gemini_model.clone(),
+                cloudflare_account: s.cloudflare_account.clone(),
+                cloudflare_token: s.cloudflare_token.clone(),
+                openrouter_key: s.openrouter_key.clone(),
+                openrouter_model: s.openrouter_model.clone(),
+            },
         };
         self.image_err.remove(&id);
         self.generating.insert(id);
@@ -428,7 +458,7 @@ impl App {
             ..Default::default()
         });
         self.dirty = true;
-        if self.store.settings.auto_image && self.gemini_ready() && !self.store.posts[self.store.posts.len() - 1].text.trim().is_empty() {
+        if self.store.settings.auto_image && self.image_ready() && !self.store.posts[self.store.posts.len() - 1].text.trim().is_empty() {
             self.request_image(id);
         }
         id
@@ -568,10 +598,11 @@ impl App {
                         } else {
                             chip(ui, t("LinkedIn: not connected", "LinkedIn: sin conectar"), ORANGE, ORANGE_BG);
                         }
-                        if !s.gemini_key.trim().is_empty() {
-                            chip(ui, t("Gemini: ready", "Gemini: listo"), GREEN, GREEN_BG);
+                        let service = provider_name(&s.image_provider);
+                        if self.image_ready() {
+                            chip(ui, tf!("Images: {}", "Imágenes: {}", service), GREEN, GREEN_BG);
                         } else {
-                            chip(ui, t("Gemini: key missing", "Gemini: falta la clave"), ORANGE, ORANGE_BG);
+                            chip(ui, tf!("Images: {} not set up", "Imágenes: falta configurar {}", service), ORANGE, ORANGE_BG);
                         }
                         if !self.generating.is_empty() {
                             ui.spinner();
@@ -833,7 +864,8 @@ impl App {
         let tex = self.store.posts[i].image_path.clone().and_then(|p| self.texture(ctx, &p));
         let generating = self.generating.contains(&id);
         let img_err = self.image_err.get(&id).cloned();
-        let gemini_ready = self.gemini_ready();
+        let image_ready = self.image_ready();
+        let service = provider_name(&self.store.settings.image_provider);
         let mut want_image = false;
         let mut want_copy_text = false;
         let mut want_copy_img = false;
@@ -938,8 +970,8 @@ impl App {
                         ui.add(egui::Image::new((t.id(), s * k)).corner_radius(CornerRadius::same(8)));
                     }
                     None => {
-                        let label = if generating { t("Gemini is creating the image…", "Gemini está creando la imagen…") } else { t("No image yet", "Todavía no hay imagen") };
-                        placeholder(ui, egui::vec2(max.x, max.x * 0.56), id, Some(label));
+                        let label = if generating { tf!("{} is creating the image…", "{} está creando la imagen…", service) } else { t("No image yet", "Todavía no hay imagen").to_string() };
+                        placeholder(ui, egui::vec2(max.x, max.x * 0.56), id, Some(label.as_str()));
                     }
                 }
                 ui.add_space(8.0);
@@ -947,10 +979,10 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     if generating {
                         ui.spinner();
-                        ui.label(t("Creating image with Gemini…", "Creando imagen con Gemini…"));
+                        ui.label(tf!("Creating image with {}…", "Creando imagen con {}…", service));
                     } else {
-                        let label = if tex.is_some() { t("🎨 Create another image with Gemini", "🎨 Crear otra imagen con Gemini") } else { t("🎨 Create image with Gemini", "🎨 Crear imagen con Gemini") };
-                        if ui.add_enabled(gemini_ready, egui::Button::new(label)).on_disabled_hover_text(t("Enter your Gemini key in Settings", "Pon tu clave de Gemini en Ajustes")).clicked() {
+                        let label = if tex.is_some() { tf!("🎨 Create another image with {}", "🎨 Crear otra imagen con {}", service) } else { tf!("🎨 Create image with {}", "🎨 Crear imagen con {}", service) };
+                        if ui.add_enabled(image_ready, egui::Button::new(label)).on_disabled_hover_text(t("Set up an image service in Settings", "Configura un servicio de imágenes en Ajustes")).clicked() {
                             want_image = true;
                         }
                     }
@@ -975,8 +1007,8 @@ impl App {
                     ui.add_space(4.0);
                     ui.label(RichText::new(format!("⚠ {e}")).color(RED));
                 }
-                if !gemini_ready {
-                    ui.label(RichText::new(t("To create images automatically, enter your Gemini key in Settings.", "Para crear imágenes automáticamente, pon tu clave de Gemini en Ajustes.")).color(ORANGE));
+                if !image_ready {
+                    ui.label(RichText::new(t("To create images automatically, set up an image service in Settings (Cloudflare is free).", "Para crear imágenes automáticamente, configura un servicio de imágenes en Ajustes (Cloudflare es gratis).")).color(ORANGE));
                 }
             });
             ui.add_space(10.0);
@@ -1064,7 +1096,7 @@ impl App {
                     if ui.add_enabled(!preview.is_empty(), egui::Button::new(RichText::new(t("Add to my list", "Agregar a mi lista")).color(Color32::WHITE).strong()).fill(ACCENT)).clicked() {
                         add = true;
                     }
-                    if self.store.settings.auto_image && self.gemini_ready() {
+                    if self.store.settings.auto_image && self.image_ready() {
                         ui.label(RichText::new(t("An image will be created for each one automatically.", "Se creará una imagen para cada uno automáticamente.")).color(MUTED));
                     }
                 });
@@ -1353,7 +1385,7 @@ impl App {
             });
             first.get_or_insert(id);
             added += 1;
-            if self.store.settings.auto_image && self.gemini_ready() {
+            if self.store.settings.auto_image && self.image_ready() {
                 self.request_image(id);
             }
         }
@@ -1780,27 +1812,122 @@ impl App {
             ui.add_space(10.0);
             card(ui, false, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(t("🎨 Gemini (automatic images)", "🎨 Gemini (imágenes automáticas)")).size(17.0).strong());
-                ui.label(RichText::new(t("1) Go to Google AI Studio  2) Create an API key  3) Paste it here.", "1) Entra a Google AI Studio  2) Crea una clave de API  3) Pégala aquí.")).color(MUTED));
-                if ui.link(t("Open Google AI Studio to create the key", "Abrir Google AI Studio para crear la clave")).clicked() {
-                    ctx.open_url(egui::OpenUrl::new_tab("https://aistudio.google.com/apikey"));
+                ui.label(RichText::new(t("🎨 Automatic images", "🎨 Imágenes automáticas")).size(17.0).strong());
+                ui.label(RichText::new(t("Choose who creates the images for your posts.", "Elige quién crea las imágenes de tus mensajes.")).color(MUTED));
+                ui.add_space(4.0);
+                {
+                    let s = &mut self.store.settings;
+                    ui.horizontal_wrapped(|ui| {
+                        for (v, l) in [
+                            ("cloudflare", t("Cloudflare — free", "Cloudflare — gratis")),
+                            ("openrouter", t("OpenRouter — paid, many models", "OpenRouter — de pago, varios modelos")),
+                            ("gemini", t("Google Gemini — paid", "Google Gemini — de pago")),
+                        ] {
+                            if ui.selectable_label(s.image_provider == v, RichText::new(l).size(14.5)).clicked() {
+                                s.image_provider = v.into();
+                                self.dirty = true;
+                            }
+                        }
+                    });
+                }
+                ui.add_space(6.0);
+                match self.store.settings.image_provider.as_str() {
+                    "gemini" => {
+                        ui.label(RichText::new(t(
+                            "1) Go to Google AI Studio  2) Create an API key  3) Turn on billing for its project (Google's free tier does not include images)  4) Paste the key here.",
+                            "1) Entra a Google AI Studio  2) Crea una clave de API  3) Activa la facturación de su proyecto (el nivel gratuito de Google no incluye imágenes)  4) Pega la clave aquí.",
+                        )).color(MUTED));
+                        if ui.link(t("Open Google AI Studio to create the key", "Abrir Google AI Studio para crear la clave")).clicked() {
+                            ctx.open_url(egui::OpenUrl::new_tab("https://aistudio.google.com/apikey"));
+                        }
+                    }
+                    "openrouter" => {
+                        ui.label(RichText::new(t(
+                            "One key for the most used paid models (Nano Banana, GPT Image, Seedream, FLUX). 1) Create an OpenRouter account  2) Add credit  3) Create a key and paste it here. An image costs about US$0.03–0.07.",
+                            "Una sola clave para los modelos de pago más usados (Nano Banana, GPT Image, Seedream, FLUX). 1) Crea una cuenta en OpenRouter  2) Agrega saldo  3) Crea una clave y pégala aquí. Cada imagen cuesta unos US$0.03–0.07.",
+                        )).color(MUTED));
+                        if ui.link(t("Open OpenRouter to create the key", "Abrir OpenRouter para crear la clave")).clicked() {
+                            ctx.open_url(egui::OpenUrl::new_tab("https://openrouter.ai/settings/keys"));
+                        }
+                    }
+                    _ => {
+                        ui.label(RichText::new(t(
+                            "Free, no card needed: about 100 images a day with FLUX. 1) Create a free Cloudflare account  2) Copy your Account ID (Workers AI page)  3) Create an API token with the “Workers AI” template  4) Paste both here.\n\
+                             Cloudflare draws square images; other shapes are cut from the centre.",
+                            "Gratis y sin tarjeta: unas 100 imágenes al día con FLUX. 1) Crea una cuenta gratuita de Cloudflare  2) Copia tu Account ID (página de Workers AI)  3) Crea un token de API con la plantilla «Workers AI»  4) Pega ambos aquí.\n\
+                             Cloudflare dibuja imágenes cuadradas; las otras formas se recortan del centro.",
+                        )).color(MUTED));
+                        ui.horizontal(|ui| {
+                            if ui.link(t("Open Workers AI (Account ID)", "Abrir Workers AI (Account ID)")).clicked() {
+                                ctx.open_url(egui::OpenUrl::new_tab("https://dash.cloudflare.com/?to=/:account/ai/workers-ai"));
+                            }
+                            ui.label("·");
+                            if ui.link(t("Create the API token", "Crear el token de API")).clicked() {
+                                ctx.open_url(egui::OpenUrl::new_tab("https://dash.cloudflare.com/profile/api-tokens"));
+                            }
+                        });
+                    }
                 }
                 ui.add_space(6.0);
                 let s = &mut self.store.settings;
                 egui::Grid::new("gem").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label(t("Gemini key", "Clave de Gemini"));
-                    ui.horizontal(|ui| {
-                        if ui.add(egui::TextEdit::singleline(&mut s.gemini_key).password(!self.show_key).desired_width(380.0)).changed() {
-                            self.dirty = true;
+                    match s.image_provider.as_str() {
+                        "gemini" => {
+                            ui.label(t("Gemini key", "Clave de Gemini"));
+                            ui.horizontal(|ui| {
+                                if ui.add(egui::TextEdit::singleline(&mut s.gemini_key).password(!self.show_key).desired_width(380.0)).changed() {
+                                    self.dirty = true;
+                                }
+                                ui.checkbox(&mut self.show_key, t("Show", "Mostrar"));
+                            });
+                            ui.end_row();
+                            ui.label(t("Image model", "Modelo de imagen"));
+                            if ui.add(egui::TextEdit::singleline(&mut s.gemini_model).desired_width(380.0)).on_hover_text(t("Usually no need to change it (Nano Banana 2).", "Normalmente no hay que cambiarlo (Nano Banana 2).")).changed() {
+                                self.dirty = true;
+                            }
+                            ui.end_row();
                         }
-                        ui.checkbox(&mut self.show_key, t("Show", "Mostrar"));
-                    });
-                    ui.end_row();
-                    ui.label(t("Image model", "Modelo de imagen"));
-                    if ui.add(egui::TextEdit::singleline(&mut s.gemini_model).desired_width(380.0)).on_hover_text(t("Usually no need to change it.", "Normalmente no hay que cambiarlo.")).changed() {
-                        self.dirty = true;
+                        "openrouter" => {
+                            ui.label(t("OpenRouter key", "Clave de OpenRouter"));
+                            ui.horizontal(|ui| {
+                                if ui.add(egui::TextEdit::singleline(&mut s.openrouter_key).password(!self.show_key).desired_width(380.0)).changed() {
+                                    self.dirty = true;
+                                }
+                                ui.checkbox(&mut self.show_key, t("Show", "Mostrar"));
+                            });
+                            ui.end_row();
+                            ui.label(t("Image model", "Modelo de imagen"));
+                            ui.vertical(|ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    for (id, name) in OPENROUTER_MODELS {
+                                        if ui.selectable_label(s.openrouter_model == id, name).clicked() {
+                                            s.openrouter_model = id.into();
+                                            self.dirty = true;
+                                        }
+                                    }
+                                });
+                                if ui.add(egui::TextEdit::singleline(&mut s.openrouter_model).desired_width(380.0)).on_hover_text(t("Or type any image model id from openrouter.ai/models.", "O escribe el id de cualquier modelo de imagen de openrouter.ai/models.")).changed() {
+                                    self.dirty = true;
+                                }
+                            });
+                            ui.end_row();
+                        }
+                        _ => {
+                            ui.label(t("Account ID", "Account ID (ID de cuenta)"));
+                            if ui.add(egui::TextEdit::singleline(&mut s.cloudflare_account).desired_width(380.0)).changed() {
+                                self.dirty = true;
+                            }
+                            ui.end_row();
+                            ui.label(t("API token", "Token de API"));
+                            ui.horizontal(|ui| {
+                                if ui.add(egui::TextEdit::singleline(&mut s.cloudflare_token).password(!self.show_key).desired_width(380.0)).changed() {
+                                    self.dirty = true;
+                                }
+                                ui.checkbox(&mut self.show_key, t("Show", "Mostrar"));
+                            });
+                            ui.end_row();
+                        }
                     }
-                    ui.end_row();
                     ui.label(t("Image shape", "Forma de la imagen"));
                     ui.horizontal(|ui| {
                         for (v, l) in [("1:1", t("Square", "Cuadrada")), ("4:5", t("Portrait", "Vertical")), ("16:9", t("Landscape", "Horizontal"))] {
@@ -1921,8 +2048,8 @@ impl App {
                      Otras herramientas e IA pueden leerlo, y desde el Registro puedes exportar una copia legible en Markdown.",
                 )).color(MUTED));
                 ui.label(RichText::new(tf!(
-                    "🔒 Your Gemini key and LinkedIn token are never saved in the data folder: they stay only on this computer, in {}.",
-                    "🔒 Tu clave de Gemini y tu token de LinkedIn nunca se guardan en la carpeta de datos: se quedan solo en esta computadora, en {}.",
+                    "🔒 Your image service keys and LinkedIn token are never saved in the data folder: they stay only on this computer, in {}.",
+                    "🔒 Tus claves de servicios de imágenes y tu token de LinkedIn nunca se guardan en la carpeta de datos: se quedan solo en esta computadora, en {}.",
                     store::base_dir().display()
                 )).color(MUTED));
                 if store::is_portable() {

@@ -83,6 +83,14 @@ fn default_lang() -> String {
     "en".into()
 }
 
+pub const GEMINI_MODEL: &str = "gemini-3.1-flash-image";
+/// Models of earlier versions that are replaced by the current default.
+const OLD_GEMINI_MODELS: [&str; 2] = ["gemini-2.5-flash-image", "gemini-2.5-flash-image-preview"];
+
+fn default_openrouter_model() -> String {
+    "google/gemini-3.1-flash-image".into()
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
     #[serde(default = "default_lang")]
@@ -91,6 +99,20 @@ pub struct Settings {
     #[serde(default, skip_serializing)]
     pub gemini_key: String,
     pub gemini_model: String,
+    /// Who creates the images: "cloudflare" (free), "openrouter" or "gemini".
+    #[serde(default)]
+    pub image_provider: String,
+    /// Secret: kept only in this computer's credentials file, never in the data folder.
+    #[serde(default, skip_serializing)]
+    pub cloudflare_account: String,
+    /// Secret: kept only in this computer's credentials file, never in the data folder.
+    #[serde(default, skip_serializing)]
+    pub cloudflare_token: String,
+    /// Secret: kept only in this computer's credentials file, never in the data folder.
+    #[serde(default, skip_serializing)]
+    pub openrouter_key: String,
+    #[serde(default = "default_openrouter_model")]
+    pub openrouter_model: String,
     pub aspect: String,
     pub image_style: String,
     pub auto_image: bool,
@@ -107,7 +129,12 @@ impl Default for Settings {
         Self {
             language: default_lang(),
             gemini_key: String::new(),
-            gemini_model: "gemini-2.5-flash-image".into(),
+            gemini_model: GEMINI_MODEL.into(),
+            image_provider: "cloudflare".into(),
+            cloudflare_account: String::new(),
+            cloudflare_token: String::new(),
+            openrouter_key: String::new(),
+            openrouter_model: default_openrouter_model(),
             aspect: "1:1".into(),
             image_style: "Professional, clean and modern illustration with sober colours and blue accents, \
                           suitable for LinkedIn. Simple composition with one clear visual idea."
@@ -240,6 +267,12 @@ struct Credentials {
     gemini_key: String,
     #[serde(default)]
     linkedin_token: String,
+    #[serde(default)]
+    cloudflare_account: String,
+    #[serde(default)]
+    cloudflare_token: String,
+    #[serde(default)]
+    openrouter_key: String,
 }
 
 fn credentials_file() -> PathBuf {
@@ -329,10 +362,20 @@ impl Store {
         if self.settings.linkedin_token.is_empty() {
             self.settings.linkedin_token = creds.linkedin_token;
         }
+        self.settings.cloudflare_account = creds.cloudflare_account;
+        self.settings.cloudflare_token = creds.cloudflare_token;
+        self.settings.openrouter_key = creds.openrouter_key;
+        // Data from before there was a choice: keep Gemini for whoever already had a key.
+        if self.settings.image_provider.is_empty() {
+            self.settings.image_provider = if self.settings.gemini_key.trim().is_empty() { "cloudflare" } else { "gemini" }.into();
+        }
     }
 
     /// Give built-in profile sections their key (data saved by the first version).
     fn migrate(&mut self) {
+        if OLD_GEMINI_MODELS.contains(&self.settings.gemini_model.trim()) {
+            self.settings.gemini_model = GEMINI_MODEL.into();
+        }
         for p in self.profile.iter_mut().filter(|p| !p.custom && p.key.is_empty()) {
             let l = p.label.to_lowercase();
             p.key = if l.starts_with("titular") || l.starts_with("headline") {
@@ -358,6 +401,9 @@ impl Store {
         let creds = Credentials {
             gemini_key: self.settings.gemini_key.clone(),
             linkedin_token: self.settings.linkedin_token.clone(),
+            cloudflare_account: self.settings.cloudflare_account.clone(),
+            cloudflare_token: self.settings.cloudflare_token.clone(),
+            openrouter_key: self.settings.openrouter_key.clone(),
         };
         let text = serde_json::to_string_pretty(&creds).map_err(|e| e.to_string())?;
         std::fs::write(credentials_file(), text).map_err(|e| e.to_string())
@@ -834,12 +880,17 @@ mod folder_tests {
         let img = dir.join("images").join("post-1.png");
         let mut s = Store::default();
         s.settings.gemini_key = "secret-key".into();
+        s.settings.cloudflare_token = "secret-cf".into();
+        s.settings.cloudflare_account = "secret-account".into();
+        s.settings.openrouter_key = "secret-or".into();
         s.posts.push(Post { id: 1, title: "a".into(), text: "b".into(), image_path: Some(img.to_string_lossy().to_string()), ..Default::default() });
         s.save_to(&dir).unwrap();
         let text = std::fs::read_to_string(dir.join(DATA_FILE)).unwrap();
         assert!(text.contains(r#""images/post-1.png""#));
         assert!(text.contains(r#""schema_version": 1"#));
-        assert!(!text.contains("secret-key"), "keys must never be written to the data folder");
+        for secret in ["secret-key", "secret-cf", "secret-account", "secret-or"] {
+            assert!(!text.contains(secret), "keys must never be written to the data folder");
+        }
         assert!(dir.join(SCHEMA_FILE).exists());
         let back = Store::read_from(&dir).unwrap().unwrap();
         assert_eq!(back.posts[0].image_path.as_deref(), Some(img.to_string_lossy().as_ref()));

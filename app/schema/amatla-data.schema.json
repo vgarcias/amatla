@@ -74,6 +74,8 @@
       "properties": {
         "language": { "enum": ["en", "es"] },
         "gemini_model": { "type": "string" },
+        "image_provider": { "enum": ["", "cloudflare", "openrouter", "gemini"] },
+        "openrouter_model": { "type": "string" },
         "aspect": { "enum": ["1:1", "4:5", "16:9"] },
         "image_style": { "type": "string" },
         "auto_image": { "type": "boolean" },

@@ -34,8 +34,12 @@ Las herramientas de IA (Claude, ChatGPT, Gemini…) son excelentes para redactar
 - Busca, edita el texto con contador de caracteres (límite de LinkedIn: 3,000) y anota de dónde salió cada idea.
 - Selecciona los que vas a publicar hoy y publícalos juntos.
 
-### 🎨 Imágenes automáticas con Gemini
-- Cada mensaje nuevo puede recibir **su propia imagen generada por Gemini**, basada en el texto.
+### 🎨 Imágenes automáticas
+- Cada mensaje nuevo puede recibir **su propia imagen generada por IA**, basada en el texto.
+- Elige quién la crea:
+  - **Cloudflare Workers AI (gratis):** FLUX, unas 100 imágenes al día, sin tarjeta.
+  - **OpenRouter (de pago):** una sola clave para Nano Banana 2, GPT Image, Seedream o FLUX 3; unos US$0.03–0.07 por imagen.
+  - **Google Gemini (de pago):** Nano Banana 2 directo con tu clave de AI Studio (requiere activar la facturación).
 - Define una sola vez **el estilo visual** de tus imágenes y su formato: cuadrado (1:1), vertical (4:5) u horizontal (16:9).
 - ¿No te convence? Genera otra, agrega una pista ("una oficina con vista al mar, tonos cálidos") o **arrastra una imagen propia** a la ventana.
 
@@ -60,17 +64,17 @@ Las herramientas de IA (Claude, ChatGPT, Gemini…) son excelentes para redactar
 <img src="docs/img/ajustes.png" width="860" alt="Ajustes de Amatla">
 
 - Idioma de la interfaz: **inglés o español**, con cambio inmediato.
-- Clave de Gemini, modelo de imagen y estilo.
+- Servicio de imágenes (Cloudflare, OpenRouter o Gemini), sus claves, modelo y estilo.
 - Token y versión de la API de LinkedIn.
 - Carpeta de datos a tu elección; por ejemplo, una carpeta sincronizada con la nube.
 
 ## Tus datos son tuyos
 
 - Todo se guarda **en tu computadora**, en archivos JSON legibles. No hay cuentas ni servidores intermedios.
-- La aplicación solo se comunica con **Google Gemini** (para crear imágenes) y con **LinkedIn** (para publicar), y solo si tú configuras esas conexiones.
+- La aplicación solo se comunica con el servicio de imágenes que elijas (**Cloudflare**, **OpenRouter** o **Google Gemini**) y con **LinkedIn** (para publicar), y solo si tú configuras esas conexiones.
 - La **versión portable** guarda todo en una carpeta `AmatlaData` junto al programa: puedes llevarla en una memoria USB.
 
-> Las claves de Gemini y LinkedIn se guardan sin cifrar en esa carpeta. No la compartas ni la subas a repositorios públicos.
+> Las claves de los servicios de imágenes y de LinkedIn se guardan sin cifrar en esa carpeta. No la compartas ni la subas a repositorios públicos.
 
 ## Descarga e instalación
 
@@ -102,7 +106,10 @@ El instalador de Windows se arma con [Inno Setup](https://jrsoftware.org/isinfo.
 ## Primeros pasos
 
 1. Abre Amatla y elige tu idioma (arriba a la derecha).
-2. **Para imágenes automáticas:** en *Ajustes*, crea una clave en [Google AI Studio](https://aistudio.google.com/apikey) y pégala.
+2. **Para imágenes automáticas:** en *Ajustes → Imágenes automáticas* elige un servicio:
+   - **Gratis:** crea una cuenta en [Cloudflare](https://dash.cloudflare.com/sign-up), copia tu *Account ID* (página de Workers AI) y crea un [token de API](https://dash.cloudflare.com/profile/api-tokens) con la plantilla *Workers AI*.
+   - **De pago, varios modelos:** crea una clave en [OpenRouter](https://openrouter.ai/settings/keys) y agrega saldo.
+   - **De pago, Google:** crea una clave en [Google AI Studio](https://aistudio.google.com/apikey) y activa la facturación (el nivel gratuito no incluye imágenes).
 3. **Para publicar desde la app (opcional):** en [LinkedIn Developers](https://www.linkedin.com/developers/apps) crea una app con los productos *Share on LinkedIn* y *Sign In with LinkedIn using OpenID Connect*, genera un token con `openid`, `profile` y `w_member_social`, y pégalo en *Ajustes*. El token dura unos 60 días.
 4. Pide a tu IA varias publicaciones, cópialas y usa **Pegar varios mensajes**.
 
@@ -123,7 +130,7 @@ Scripts de empaquetado en [`app/packaging/`](app/packaging):
 
 ### Tecnología
 - **Rust** + [egui / eframe](https://github.com/emilk/egui): interfaz nativa, un solo ejecutable, sin dependencias de ejecución.
-- [ureq](https://github.com/algesten/ureq) para las llamadas HTTP a Gemini y LinkedIn.
+- [ureq](https://github.com/algesten/ureq) para las llamadas HTTP a los servicios de imágenes y a LinkedIn.
 - Esquema de los datos: [`app/schema/amatla-data.schema.json`](app/schema/amatla-data.schema.json).
 
 ```
@@ -132,20 +139,20 @@ app/
 │   ├── main.rs    # arranque y ventana
 │   ├── app.rs     # interfaz: publicaciones, registro, perfil, ajustes
 │   ├── store.rs   # datos locales, carpeta portable, guardado
-│   ├── api.rs     # Gemini (imágenes) y LinkedIn (publicación)
+│   ├── api.rs     # imágenes (Cloudflare, OpenRouter, Gemini) y LinkedIn
 │   └── i18n.rs    # textos en inglés y español
 └── packaging/     # instalador de Windows y scripts para macOS y Linux
 ```
 
 ## Estado del proyecto
 
-Versión **0.1.1**, en desarrollo activo.
+Versión **0.2.0**, en desarrollo activo.
 
 - ✅ Windows (portable): probada.
 - 🟡 Windows (instalador): se genera con GitHub Actions; falta probarlo.
 - 🟡 Linux: compila; falta probarla en un equipo Linux.
 - 🟡 macOS: se compila con GitHub Actions; falta la primera compilación y probarla.
-- 🟡 Las conexiones con Gemini y LinkedIn están implementadas; falta validarlas con claves reales.
+- 🟡 Las conexiones con Cloudflare, OpenRouter, Gemini y LinkedIn están implementadas; falta validarlas con claves reales.
 
 ## Licencia
 
