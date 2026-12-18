@@ -157,6 +157,10 @@ Versión **0.3.1**, en desarrollo activo.
 - 🟡 macOS: se compila con GitHub Actions; falta la primera compilación y probarla.
 - 🟡 Las conexiones con Cloudflare, OpenRouter, Gemini y LinkedIn están implementadas; falta validarlas con claves reales.
 
+## Solicitar cambios
+
+Este repositorio no acepta pull requests. Cualquier cambio, corrección o mejora debe solicitarse mediante un *issue*: [Abrir un issue](https://github.com/vgarcias/amatla/issues/new).
+
 ## Licencia
 
 [MIT](LICENSE): puedes usar, modificar y distribuir el código libremente, siempre que conserves el aviso de copyright.
